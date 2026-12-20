@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Water Monitor</title>
+<style>
+  :root { --bg:#e6ecef; --panel:#fff; --ink:#102a3c; --mute:#5b7080; --line:#d5dee4; --water:#0a84c6; --ok:#12805c; --bad:#c62f2f;
+          --display:Bahnschrift,"DIN Alternate","Segoe UI",sans-serif; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:15px/1.45 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  .wrap { max-width:1240px; margin:0 auto; padding:18px 20px 28px; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  h1 { margin:0; font:600 28px/1.1 var(--display); }
+  header p { margin:2px 0 0; color:var(--mute); font-size:13px; }
+  #conn { display:flex; align-items:center; gap:8px; font-weight:600; }
+  #conn i { width:11px; height:11px; border-radius:50%; background:var(--mute); }
+  #conn.on i { background:var(--ok); } #conn.off i { background:var(--bad); }
+  h2 { margin:0 0 10px; font:600 17px var(--display); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:16px 18px; min-width:0; }
+  .grid { display:grid; grid-template-columns:minmax(0,2.3fr) minmax(0,1fr); gap:14px; margin-bottom:14px; }
+  .three { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  @media (max-width:900px) { .grid, .three { grid-template-columns:minmax(0,1fr); } }
+
+  #status { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:6px; }
+  #headline { font:600 30px/1.15 var(--display); }
+  #detail { color:var(--mute); }
+  .bad #headline { color:var(--bad); } .bad { border-color:var(--bad) !important; }
+  .run #headline { color:var(--water); }
+
+  svg { width:100%; height:auto; display:block; }
+  svg text { font:600 15px var(--display); fill:var(--ink); }
+  svg text.sub { font:13px "Segoe UI",sans-serif; fill:var(--mute); }
+  .shell { fill:none; stroke:#aebcc6; stroke-width:20; stroke-linejoin:round; }
+  .water { fill:none; stroke:#cfe0ea; stroke-width:12; stroke-linejoin:round; }
+  .flow { fill:none; stroke:var(--water); stroke-width:12; stroke-linejoin:round; stroke-dasharray:18 8; opacity:0; }
+  .running .flow { opacity:1; animation:move .6s linear infinite; }
+  @keyframes move { to { stroke-dashoffset:-26; } }
+  .part { fill:#fff; stroke:var(--ink); stroke-width:2.5; }
+  .spin { transform-box:fill-box; transform-origin:center; }
+  .running .spin { animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #gValve.open .gate { fill:var(--ok); } #gValve .gate { fill:var(--mute); }
+  #stream, #beam, #hand, #drip { opacity:0; }
+  .running #stream { opacity:1; } .seen #beam, .seen #hand { opacity:1; } .leak #drip { opacity:1; } .leak #tee { fill:var(--bad); }
+
+  .readout { padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid var(--line); }
+  .readout b { font:600 52px/1 var(--display); font-variant-numeric:tabular-nums; }
+  .readout span { color:var(--mute); margin-left:6px; }
+  .readout div { color:var(--mute); font-size:13px; }
+
+  button, .btn { font:600 14px "Segoe UI",sans-serif; border:1px solid #a9bac6; background:#fff; color:var(--ink); padding:10px 12px; border-radius:5px; cursor:pointer; text-decoration:none; display:inline-block; }
+  button:hover:not(:disabled), .btn:hover { border-color:var(--ink); }
+  button:focus-visible, .btn:focus-visible, input:focus-visible, summary:focus-visible { outline:3px solid var(--water); outline-offset:2px; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.active { background:var(--ink); border-color:var(--ink); color:#fff; }
+  button.stop { background:var(--bad); border-color:var(--bad); color:#fff; width:100%; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; }
+  .wide { width:100%; margin-bottom:8px; }
+  #msg { color:var(--bad); font-size:13px; min-height:18px; }
+
+  canvas { width:100%; height:190px; display:block; }
+  #saving { font:600 34px/1.15 var(--display); margin-bottom:6px; }
+  .note { color:var(--mute); font-size:13px; margin:6px 0; }
+  table { width:100%; border-collapse:collapse; } td { padding:4px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  td:first-child { color:var(--mute); width:76px; font-variant-numeric:tabular-nums; }
+  tr.alarm td { color:var(--bad); font-weight:600; }
+  input { font:inherit; padding:9px; width:100%; border:1px solid #a9bac6; border-radius:5px; margin:8px 0; }
+  summary { cursor:pointer; font:600 17px var(--display); }
+  @media (prefers-reduced-motion:reduce) { * { animation:none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Smart Water Conservation System</h1>
+      <p>İstanbul Okan University, Engineering Design Course, project P04</p>
+    </div>
+    <div id="conn"><i></i><span>Connecting</span></div>
+  </header>
+
+  <div class="grid">
+    <section class="panel" id="stage">
+      <div id="status">
+        <div><div id="headline">Connecting</div><div id="detail"></div></div>
+        <button id="reset" data-cmd="reset" hidden>Reset alarm</button>
+      </div>
+      <svg viewBox="0 0 900 380" role="img" aria-label="Live diagram of tank, pump, flow sensor, valve, tap and hand sensor">
+        <path class="shell" d="M110 290H230V140H745Q775 140 775 170V190"/>
+        <path class="water" d="M110 290H230V140H745Q775 140 775 170V190"/>
+        <path class="flow"  d="M110 290H230V140H745Q775 140 775 170V190"/>
+
+        <rect x="25" y="200" width="100" height="125" rx="8" class="part"/>
+        <rect x="28" y="232" width="94" height="90" rx="5" fill="#9fd0ea"/>
+        <text x="75" y="348" text-anchor="middle">Water tank</text>
+
+        <circle cx="230" cy="290" r="34" class="part"/>
+        <g class="spin"><circle cx="230" cy="290" r="22" fill="none"/><path d="M230 268V312M208 290H252" stroke="#102a3c" stroke-width="5"/></g>
+        <text x="280" y="286">Pump</text><text class="sub" x="280" y="305" id="sPump">Off</text><text class="sub" x="280" y="323">GPIO 26</text>
+
+        <circle cx="340" cy="140" r="32" class="part"/>
+        <g class="spin"><circle cx="340" cy="140" r="20" fill="none"/><path d="M340 120V160M323 130L357 150M323 150L357 130" stroke="#0a84c6" stroke-width="4"/></g>
+        <text x="340" y="198" text-anchor="middle">Flow sensor</text><text class="sub" x="340" y="217" text-anchor="middle" id="sFlow">0.00 L/min</text><text class="sub" x="340" y="235" text-anchor="middle">GPIO 25</text>
+
+        <path d="M470 140V75" stroke="#aebcc6" stroke-width="14"/>
+        <rect id="tee" x="450" y="124" width="40" height="32" rx="5" class="part"/>
+        <rect x="458" y="66" width="24" height="12" fill="#102a3c"/>
+        <text x="470" y="50" text-anchor="middle">Test outlet</text>
+        <g id="drip" fill="#0a84c6"><circle cx="456" cy="182" r="6"/><circle cx="476" cy="205" r="8"/><circle cx="462" cy="232" r="5"/></g>
+
+        <g id="gValve">
+          <rect x="575" y="116" width="70" height="48" rx="6" class="part"/>
+          <rect class="gate" x="592" y="128" width="36" height="24" rx="4"/>
+          <rect x="597" y="88" width="26" height="28" fill="#102a3c"/>
+        </g>
+        <text x="610" y="198" text-anchor="middle">Valve</text><text class="sub" x="610" y="217" text-anchor="middle" id="sValve">Closed</text><text class="sub" x="610" y="235" text-anchor="middle">GPIO 33</text>
+
+        <path id="stream" d="M775 195V322" stroke="#0a84c6" stroke-width="8" stroke-dasharray="14 5"/>
+        <path d="M710 325H850Q840 355 780 355Q720 355 710 325Z" class="part"/>
+
+        <rect x="845" y="225" width="38" height="50" rx="5" class="part"/><circle cx="864" cy="250" r="8" fill="#102a3c"/>
+        <path id="beam" d="M843 250L795 234V266Z" fill="#c62f2f" fill-opacity=".25"/>
+        <path id="hand" d="M748 252q0-12 14-12h24q9 0 9 8t-9 8h-6v10q0 8-11 8t-21-10z" fill="#e3ac86" stroke="#102a3c" stroke-width="2"/>
+        <text x="864" y="300" text-anchor="middle">Hand</text><text class="sub" x="864" y="317" text-anchor="middle" id="sIr">Idle</text><text class="sub" x="864" y="210" text-anchor="middle">GPIO 27</text>
+      </svg>
+    </section>
+
+    <section class="panel">
+      <div class="readout"><b id="flow">0.00</b><span>L/min</span><div>Flow right now</div></div>
+      <div class="readout"><b id="today">0.00</b><span>L</span><div>Used today, <span id="total" style="margin:0">0.00</span> L in total</div></div>
+      <div class="pair"><button id="mAuto" data-cmd="auto">Automatic</button><button id="mManual" data-cmd="manual">Manual</button></div>
+      <div class="pair"><button data-cmd="pump_on">Start water</button><button data-cmd="pump_off">Stop pump</button></div>
+      <div class="pair"><button data-cmd="valve_on">Open valve</button><button data-cmd="valve_off">Close valve</button></div>
+      <button class="wide" data-cmd="leak_test">Run leak test</button>
+      <button class="stop" data-cmd="stop">Emergency stop</button>
+      <div id="msg" role="alert"></div>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section class="panel"><h2>Flow in the last 60 seconds (L/min)</h2><canvas id="live"></canvas></section>
+    <section class="panel"><h2>Last 7 days (L)</h2><canvas id="daily"></canvas></section>
+  </div>
+
+  <div class="grid three">
+    <section class="panel">
+      <h2>Water saving</h2>
+      <div id="saving">No comparison yet</div>
+      <table id="usage"></table>
+      <p class="note">Average water per use, automatic compared with manual (a normal tap).</p>
+      <a class="btn" href="/api/export.csv">Download usage as CSV</a>
+    </section>
+    <section class="panel"><h2>Events</h2><table id="events"></table></section>
+    <section class="panel">
+      <details>
+        <summary>Calibrate flow sensor</summary>
+        <p class="note">Press start, run water into a measuring cup, then enter how much you collected.</p>
+        <button id="calStart">Start counting</button>
+        <input id="ml" type="number" min="1" placeholder="Collected volume in mL" aria-label="Collected volume in mL">
+        <button id="calFinish">Save calibration</button>
+      </details>
+      <p class="note">Now: <span id="ppl">450</span> pulses per liter. <span id="cal"></span></p>
+    </section>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const ALARMS = {
+  leak:["Leak detected","Water flows while the valve is closed. Everything is shut off."],
+  no_flow:["No water flowing","The pump ran but nothing was measured. Check the tank and the flow sensor."],
+  max_run:["Shut off after running too long","Water ran for more than 60 seconds."]};
+
+async function post(url, body) {
+  try {
+    const d = await (await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)})).json();
+    $("msg").textContent = d.error ? "Not sent: " + d.error : "";
+    return d;
+  } catch { $("msg").textContent = "Not sent: server unreachable"; return {error:"server unreachable"}; }
+}
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => post("/api/command", {cmd:b.dataset.cmd}));
+$("calStart").onclick = () => post("/api/calibrate", {action:"start"});
+$("calFinish").onclick = async () => {
+  const d = await post("/api/calibrate", {action:"finish", ml:$("ml").value});
+  if (!d.error) $("ml").value = "";
+};
+
+function chart(canvas, values, labels) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, s = devicePixelRatio || 1;
+  canvas.width = w * s; canvas.height = h * s;
+  const c = canvas.getContext("2d"); c.scale(s, s); c.font = "12px Segoe UI, sans-serif";
+  const max = Math.max(0.5, ...values) * 1.2, left = 34, base = h - 20;
+  const y = v => base - v / max * (base - 10);
+  c.strokeStyle = "#d5dee4"; c.fillStyle = "#5b7080";
+  for (const f of [0, .5, 1]) {
+    c.beginPath(); c.moveTo(left, y(max * f)); c.lineTo(w, y(max * f)); c.stroke();
+    c.fillText((max * f).toFixed(1), 0, y(max * f) + 4);
+  }
+  if (labels) {
+    const step = (w - left) / values.length;
+    c.textAlign = "center";
+    values.forEach((v, i) => {
+      const x = left + step * i + step / 2;
+      c.fillStyle = "#0a84c6"; c.fillRect(x - step * .3, y(v), step * .6, base - y(v));
+      c.fillStyle = "#5b7080"; c.fillText(labels[i], x, h - 4);
+    });
+    return;
+  }
+  const x = i => left + (w - left) * i / (values.length - 1);
+  c.beginPath(); c.moveTo(left, base);
+  values.forEach((v, i) => c.lineTo(x(i), y(v)));
+  c.lineTo(w, base); c.fillStyle = "rgba(10,132,198,.18)"; c.fill();
+  c.beginPath(); values.forEach((v, i) => c[i ? "lineTo" : "moveTo"](x(i), y(v)));
+  c.strokeStyle = "#0a84c6"; c.lineWidth = 2; c.stroke();
+  c.fillStyle = "#5b7080"; c.fillText("60 s ago", left, h - 4); c.textAlign = "right"; c.fillText("now", w, h - 4);
+}
+
+function rows(table, list, empty) {
+  if (!list.length) list = [["", empty]];
+  table.replaceChildren(...list.map(([a, b, cls]) => {
+    const tr = document.createElement("tr"); tr.className = cls || "";
+    for (const t of [a, b]) { const td = document.createElement("td"); td.textContent = t; tr.append(td); }
+    return tr;
+  }));
+}
+
+function view(s) {
+  const d = s.device, on = s.online;
+  const run = on && d.valve && d.pump, alarm = on && d.alarm !== "none" && d.alarm;
+  let head, detail;
+  if (!on) [head, detail] = ["Waiting for the device", "Power the ESP32 and connect it to the same Wi-Fi as this computer."];
+  else if (alarm) [head, detail] = ALARMS[alarm] || [alarm, ""];
+  else if (d.mode === "test") [head, detail] = ["Testing for leaks", "The pump pushes against the closed valve for a few seconds."];
+  else if (run) [head, detail] = ["Water is running", d.mode === "auto" ? "The hand sensor turned it on." : "Started from this dashboard."];
+  else if (d.mode === "manual") [head, detail] = ["Manual control", "Use the buttons to run the water."];
+  else [head, detail] = ["Ready", d.test === "pass" ? "Last leak test passed." : "Put a hand in front of the sensor."];
+  $("headline").textContent = head; $("detail").textContent = detail;
+  $("stage").className = "panel" + (alarm ? " bad" : "") + (run ? " run running" : "") +
+    (on && d.ir ? " seen" : "") + (alarm === "leak" ? " leak" : "");
+  $("reset").hidden = !alarm;
+}
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/api/state")).json(), d = s.device, on = s.online;
+    $("conn").className = on ? "on" : "off";
+    $("conn").lastChild.textContent = on ? "Device online" : "Device offline";
+    view(s);
+    $("flow").textContent = s.flow_lpm.toFixed(2);
+    $("today").textContent = s.today_l.toFixed(2);
+    $("total").textContent = s.total_l.toFixed(2);
+    $("sFlow").textContent = s.flow_lpm.toFixed(2) + " L/min";
+    $("sPump").textContent = on && d.pump ? "On" : "Off";
+    $("sValve").textContent = on && d.valve ? "Open" : "Closed";
+    $("gValve").setAttribute("class", on && d.valve ? "open" : "");
+    $("sIr").textContent = on && d.ir ? "Detected" : "Idle";
+    $("mAuto").className = on && d.mode === "auto" ? "active" : "";
+    $("mManual").className = on && d.mode === "manual" ? "active" : "";
+    document.querySelectorAll("[data-cmd]").forEach(b => b.disabled = !on);
+    $("saving").textContent = s.saving_pct === null ? "No comparison yet" :
+      Math.abs(s.saving_pct).toFixed(0) + "% " + (s.saving_pct >= 0 ? "less" : "more") + " water";
+    rows($("usage"), Object.entries(s.usage).map(([m, u]) =>
+      [m === "auto" ? "Automatic" : "Manual", `${(u.avg_l * 1000).toFixed(0)} mL per use, ${u.uses} uses`]),
+      "Use the tap in both modes to compare.");
+    rows($("events"), s.events.map(e => [e.time, e.text, e.kind]), "Nothing has happened yet.");
+    $("ppl").textContent = s.ppl.toFixed(0);
+    $("cal").textContent = s.cal_pulses === null ? "" : "Counted " + s.cal_pulses + " pulses so far.";
+    chart($("live"), s.history);
+    chart($("daily"), s.daily.map(x => x.liters), s.daily.map(x => x.day));
+  } catch {
+    $("conn").className = "off"; $("conn").lastChild.textContent = "Server unreachable";
+  }
+  setTimeout(refresh, 700);
+}
+refresh();
+</script>
+</body>
+</html>
